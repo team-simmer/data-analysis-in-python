@@ -4,9 +4,10 @@ Published as tests/lesson-14/cases.py in team-simmer/data-analysis-in-python and
 tests/run_tests.py, which provides replace(cells, starts, old, new). Each case is
 (name, cells, order, expected lines in the check's output).
 
-Topic 14.1.'s third cell is the code Gemini writes. The tests use the solution's version of it,
-and the mistakes an assistant makes without the definitions: a mean of the rows' rates and
-dropping the refund rows.
+Topic 14.1.'s third cell sends the prompt with Colab's AI module, which only exists in Colab: the
+tests replace it with a stand-in that answers with the solution's code. The fourth cell is the code
+Gemini writes. The tests use the solution's version of it, and the mistakes an assistant makes
+without the definitions: a mean of the rows' rates and dropping the refund rows.
 """
 
 CLEAN = "✅ Every cell in this session ran once"
@@ -22,14 +23,28 @@ channels = daily.groupby("channel_group", as_index=False).agg(
     revenue=("revenue", "sum"), conversion_rate=("conversion_rate", "mean"))'''
 
 
+FAKE_AI = '''class ai:
+    """A stand-in for google.colab.ai, which only exists in Colab."""
+
+    @staticmethod
+    def generate_text(prompt):
+        return "```python\\nchannels = ...\\n```"
+'''
+
+
+def offline_ai(cells):
+    """Return the cells with Colab's AI module replaced by a stand-in."""
+    return [source.replace("from google.colab import ai\n", FAKE_AI) for source in cells]
+
+
 def twice(cells):
     """Run every cell, then the check again: the check should warn that it has run before."""
     return list(range(1, len(cells) + 1)) + [len(cells)]
 
 
 def cases(load):
-    # 14.1 Get Q2 2025's channel report from Gemini: parameters 1, sessions 2, channel groups 3, ✏️ 4-6, check 7
-    book, solved = load("14.1-channels-with-gemini.ipynb"), load("14.1-channels-with-gemini.ipynb", solved=True)
+    # 14.1 Get Q2 2025's channel report from Gemini: parameters 1, sessions 2, channel groups 3, ✏️ 4-7, check 8
+    book, solved = load("14.1-channels-with-gemini.ipynb"), offline_ai(load("14.1-channels-with-gemini.ipynb", solved=True))
     yield "14.1 solution", solved, None, [CLEAN, "✅ describe_table() describes any table", "✅ Your prompt describes the table", "✅ 9 channel groups, with 287,371 sessions", DONE]
     yield "14.1 as published", book, None, ["❌ describe_table should be a function", "❌ context should be describe_table(sessions)", "❌ channels should be a DataFrame"]
     yield "14.1 no text values", replace(solved, "def describe_table", 'lines.append(f"- {column} ({values.dtype}): {values.nunique()} different values, such as {examples}")', 'lines.append(f"- {column} ({values.dtype})")'), None, ["❌ Text columns should show how many different values"]
