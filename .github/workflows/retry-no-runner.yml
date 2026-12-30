@@ -1,7 +1,9 @@
 # Published as .github/workflows/retry-no-runner.yml in team-simmer/python-foundations and team-simmer/data-analysis-in-python.
 # GitHub sometimes has no macOS runner free, and cancels a job it couldn't start after about 15 minutes
 # ("The job was not acquired by Runner of type hosted even after multiple attempts"). No workflow setting makes it wait longer.
-# When Lesson checks fails only because of that, this reruns the jobs that didn't start.
+# When Lesson checks fails only because of that, this waits an hour and then reruns the jobs that didn't start,
+# so each try lands in a different busy spell (three tries back to back all missed a Mac on 2026-12-28).
+# If someone reruns the run by hand during the hour, this leaves it alone.
 # A rerun's completion starts this workflow again, so each run reruns once, and run_attempt caps it at two reruns.
 # A real failure (a job that started and failed) is left alone, and so is a run still without a runner after two reruns:
 # it stays red, and GitHub emails the team-simmer account.
@@ -23,13 +25,14 @@ jobs:
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
       && github.event.workflow_run.run_attempt < 3
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 75
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
     steps:
-      - name: Rerun the jobs GitHub never started
+      - name: Rerun the jobs GitHub never started, an hour later
         run: |
           bad=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest" \
             --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
@@ -41,6 +44,12 @@ jobs:
           if [ -z "$bad" ] || [ "$real" -gt 0 ]; then
             echo "A job started and failed, so this isn't a missing runner: no rerun." | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "GitHub found no runner for $(echo $bad | wc -w) job(s): rerunning them." | tee -a "$GITHUB_STEP_SUMMARY"
-            gh run rerun "$RUN_ID" --failed
+            echo "GitHub found no runner for $(echo $bad | wc -w) job(s): rerunning them in an hour." | tee -a "$GITHUB_STEP_SUMMARY"
+            sleep 3600
+            now=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')
+            if [ "$now" != "$ATTEMPT" ]; then
+              echo "Someone already reran it (attempt $now): no rerun." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              gh run rerun "$RUN_ID" --failed
+            fi
           fi
